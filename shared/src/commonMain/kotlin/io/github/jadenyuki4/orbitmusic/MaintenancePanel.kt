@@ -1,17 +1,21 @@
 package io.github.jadenyuki4.orbitmusic
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.dp
 import io.github.jadenyuki4.orbitmusic.domain.ShinkiAppInfo
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-internal expect suspend fun latestRelease(): String?
+internal data class ShinkiRelease(val tag: String, val notes: String, val downloads: List<String>)
+
+internal expect suspend fun latestRelease(): Result<ShinkiRelease?>
 internal expect fun platformDiagnostic(): String
 internal const val RELEASES = "https://github.com/JadenYuki4/Shinki-music/releases"
 
@@ -29,38 +33,36 @@ internal fun newerRelease(tag: String, installed: String): Boolean {
 }
 
 @Composable
-internal fun MaintenancePanel() {
+internal fun MaintenancePanel(onUpdateAvailable: (ShinkiRelease) -> Unit) {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
-    val uri = LocalUriHandler.current
     var status by remember { mutableStateOf("") }
-    var release by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     Text("Versión y diagnóstico", style = MaterialTheme.typography.titleLarge)
     FlowRow {
         Button(enabled = !busy, onClick = {
             busy = true
-            release = null
             status = "Consultando GitHub…"
             scope.launch {
                 try {
-                    val tag = latestRelease()
-                    status = when {
-                        tag == null -> "Todavía no hay una versión pública disponible."
-                        newerRelease(tag, ShinkiAppInfo.VERSION) -> {
-                            release = tag
-                            "Actualización disponible · $tag"
-                        }
-                        else -> "Tenés la versión actual."
-                    }
-                } catch (e: CancellationException) { throw e }
-                catch (_: Exception) { status = "No se pudo consultar GitHub. Volvé a intentarlo." }
-                finally { busy = false }
+                    latestRelease().fold(
+                        onSuccess = { release ->
+                            status = when {
+                                release == null -> "Todavía no hay una versión pública disponible."
+                                newerRelease(release.tag, ShinkiAppInfo.VERSION) -> {
+                                    onUpdateAvailable(release)
+                                    "Actualización disponible · ${release.tag}"
+                                }
+                                else -> "Tenés la versión actual."
+                            }
+                        },
+                        onFailure = { status = "No se pudo consultar GitHub. Volvé a intentarlo." },
+                    )
+                } finally {
+                    busy = false
+                }
             }
         }) { Text("Buscar actualizaciones") }
-        release?.let { tag -> TextButton(onClick = {
-            runCatching { uri.openUri("$RELEASES/tag/$tag") }.onFailure { status = "Abrí $RELEASES desde tu navegador." }
-        }) { Text("Ver descarga") } }
         TextButton(onClick = {
             val info = "${ShinkiAppInfo.APP_NAME} de ${ShinkiAppInfo.AUTHOR} · ${ShinkiAppInfo.EDITION} ${ShinkiAppInfo.VERSION} (${ShinkiAppInfo.BUILD_NUMBER})\n" + platformDiagnostic()
             runCatching { clipboard.setText(AnnotatedString(info)) }
@@ -68,6 +70,35 @@ internal fun MaintenancePanel() {
         }) { Text("Copiar diagnóstico") }
     }
     if (status.isNotEmpty()) Text(status)
+}
+
+@Composable
+internal fun ReleaseDialog(release: ShinkiRelease, onDismiss: () -> Unit) {
+    val browser = LocalUriHandler.current
+    var launchFailed by remember(release) { mutableStateOf(false) }
+    fun open(url: String) {
+        launchFailed = runCatching { browser.openUri(url) }.isFailure
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Aurora ${release.tag.removePrefix("v")} disponible") },
+        text = {
+            Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                Text(release.notes.ifBlank { "Consultá los cambios de esta versión en GitHub." })
+                if (launchFailed) Text("No se pudo abrir el navegador.", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        confirmButton = {
+            FlowRow {
+                release.downloads.forEach { download ->
+                    val format = download.substringAfterLast('.').uppercase()
+                    TextButton(onClick = { open(download) }) { Text("Descargar $format") }
+                }
+                TextButton(onClick = { open("$RELEASES/tag/${release.tag}") }) { Text("Ver en GitHub") }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cerrar") } },
+    )
 }
 @Composable
 internal fun TastePanel(player: Playback?) {

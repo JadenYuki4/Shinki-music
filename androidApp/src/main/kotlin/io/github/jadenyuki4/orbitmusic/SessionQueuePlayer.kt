@@ -92,7 +92,9 @@ internal class SessionQueuePlayer(
                     .setDurationUs(player.duration.takeIf { it > 0 }?.times(1000) ?: C.TIME_UNSET)
                     .build()
             } else {
-                val fallback = activeFallback!!
+                val fallback = requireNotNull(activeFallback) {
+                    "La sesión necesita una pista activa para representar la pista pendiente."
+                }
                 val metadata = fallback.toMetadata(includeArtworkBytes = true)
                 val item = MediaItem.Builder().setMediaId(fallback.id).setMediaMetadata(metadata).build()
                 MediaItemData.Builder(fallback.id)

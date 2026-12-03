@@ -121,6 +121,11 @@ class SearchController(
         submit()
     }
 
+    internal fun searchGenre(genre: String) {
+        resetForQueryOrFilter(query = "$genre música", kind = MusicKind.Song, showAllCategories = false)
+        submit()
+    }
+
     fun chooseHistory(entry: SearchHistoryEntry) {
         invalidate()
         closeCollectionInternal()

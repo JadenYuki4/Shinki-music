@@ -47,6 +47,13 @@ fun App(
     DisposableEffect(graph) { onDispose { graph.close() } }
     val model = viewModel { graph.koin.get<ThemeViewModel>() }
     val search = viewModel { graph.koin.get<SearchViewModel>() }
+    var availableRelease by remember { mutableStateOf<ShinkiRelease?>(null) }
+    LaunchedEffect(playback) {
+        if (playback != null) {
+            availableRelease = latestRelease().getOrNull()
+                ?.takeIf { newerRelease(it.tag, ShinkiAppInfo.VERSION) }
+        }
+    }
     val settings = model.state
     OrbitTheme(settings, systemReduceMotion) {
         val t = LocalLayout.current
@@ -70,7 +77,7 @@ fun App(
                         )
                     }
                 }
-                MaintenancePanel()
+                MaintenancePanel(onUpdateAvailable = { availableRelease = it })
                 TastePanel(playback)
                 BackupAndM3uPanel(playback)
                 CacheAndShortcutsPanel(playback)
@@ -78,6 +85,7 @@ fun App(
                 TokenStrip()
             }
         }
+        availableRelease?.let { release -> ReleaseDialog(release) { availableRelease = null } }
     }
 }
 

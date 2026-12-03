@@ -242,16 +242,21 @@ class Playback(
     private val previous = ArrayDeque<MusicItem>()
 
     fun enqueue(item: MusicItem) {
-        if (item.kind == MusicKind.Song && queue.value.none { it.id == item.id } && queue.value.size < 100) {
+        if (item.kind == MusicKind.Song && queue.value.none { it.id == item.id }) {
+            val tracks = reserveManualSlot(queue.value) ?: return
+            val activeId = activeOrRequestedTrack()?.id
+            val activeIndex = tracks.indexOfFirst { it.id == activeId }
+            val firstRecommendation = tracks.indices.firstOrNull { index ->
+                autoQueueActive && activeIndex >= 0 && index > activeIndex && tracks[index].id !in manualQueueIds
+            }
             manualQueueIds += item.id
-            queue.value += item
+            queue.value = tracks.toMutableList().apply { add(firstRecommendation ?: size, item) }
         }
     }
 
     fun playNext(item: MusicItem) {
         if (item.kind != MusicKind.Song) return
-        val list = queue.value.filterNot { it.id == item.id }.toMutableList()
-        if (list.size >= 100) return
+        val list = reserveManualSlot(queue.value.filterNot { it.id == item.id })?.toMutableList() ?: return
         manualQueueIds += item.id
         val currentId = activeOrRequestedTrack()?.id
         val currentIdx = list.indexOfFirst { it.id == currentId }
@@ -263,7 +268,18 @@ class Playback(
         queue.value = list
     }
 
+    private fun reserveManualSlot(tracks: List<MusicItem>): List<MusicItem>? {
+        if (tracks.size < 100) return tracks
+        if (!autoQueueActive) return null
+        val activeId = activeOrRequestedTrack()?.id
+        val replaceable = tracks.indexOfLast { it.id != activeId && it.id !in manualQueueIds }
+        if (replaceable < 0) return null
+        visited.remove(tracks[replaceable].id)
+        return tracks.toMutableList().apply { removeAt(replaceable) }
+    }
+
     fun clearQueue() {
+        radio?.cancel()
         refillJob?.cancel()
         manualQueueIds.clear()
         autoQueueActive = false
@@ -291,7 +307,9 @@ class Playback(
     fun playFromSearch(item: MusicItem) {
         if (item.kind != MusicKind.Song) return
         refillJob?.cancel()
-        val manual = if (isAndroid) queue.value.filter { it.id in manualQueueIds && it.id != item.id } else emptyList()
+        val activeId = activeOrRequestedTrack()?.id
+        val manual = queue.value.drop(queue.value.indexOfFirst { it.id == activeId } + 1)
+            .filter { it.id in manualQueueIds && !isSameTrackVariant(it, item) }
         manualQueueIds.retainAll(manual.map { it.id }.toSet())
         autoQueueActive = true
         autoQueueSeed = item
@@ -343,7 +361,9 @@ class Playback(
             else -> null
         }
         if (target == null) {
-            if (automatic && autoplay.value && !history.incognito.value) continueWithRecommendations(current)
+            if ((automatic || autoQueueActive) && autoplay.value && !history.incognito.value) {
+                continueWithRecommendations(current, automatic)
+            }
             return
         }
         if (current != null && current.id != target.id) {
@@ -366,7 +386,7 @@ class Playback(
     }
 
     private fun scheduleAutoQueueRefill(seed: MusicItem?) {
-        refillJob?.cancel()
+        if (refillJob?.isActive == true) return
         refillJob = scope.launch {
             if (!autoplay.value || history.incognito.value || !autoQueueActive) return@launch
             val recommendationBatch = autoQueueBatch(
@@ -378,28 +398,56 @@ class Playback(
                 favorites = history.observeFavorites().first(),
                 batchSize = RecommendationWeights.BATCH_DEFAULT_SIZE,
                 rules = taste.rules.value,
+                stationSeed = autoQueueSeed,
             )
             ensureActive()
             if (!autoQueueActive || !autoplay.value || history.incognito.value) return@launch
-            if (seed != null && autoQueueSeed != null && autoQueueSeed?.id != seed.id) return@launch
             if (recommendationBatch is SourceResult.Success && recommendationBatch.value.isNotEmpty()) {
-                val existing = queue.value
-                val available = (100 - existing.size).coerceAtLeast(0)
-                if (available == 0) return@launch
-                val existingIds = existing.mapTo(mutableSetOf()) { it.id }
-                val toAdd = recommendationBatch.value.filter { cand ->
-                    cand.id !in existingIds && existing.none { isSameTrackVariant(it, cand) }
-                }.take(available)
-                if (toAdd.isNotEmpty()) {
-                    queue.value = existing + toAdd
-                }
+                appendRecommendations(recommendationBatch.value)
             }
         }
     }
 
-    private fun continueWithRecommendations(current: MusicItem?) {
-        radio?.cancel()
+    private fun appendRecommendations(recommendations: List<MusicItem>) {
+        val tracks = queue.value
+        val fresh = recommendations.filter { candidate ->
+            tracks.none { isSameTrackVariant(it, candidate) }
+        }
+        if (fresh.isEmpty()) return
+        val activeId = activeOrRequestedTrack()?.id
+        val activeIndex = tracks.indexOfFirst { it.id == activeId }
+        val consumed = if (shuffle.value) tracks.filter { it.id in visited && it.id != activeId }
+        else tracks.take((activeIndex - 10).coerceAtLeast(0))
+        val removedIds = consumed.take((tracks.size + fresh.size - 100).coerceAtLeast(0))
+            .mapTo(mutableSetOf()) { it.id }
+        val remaining = tracks.filterNot { it.id in removedIds }
+        visited.removeAll(removedIds)
+        manualQueueIds.removeAll(removedIds)
+        queue.value = remaining + fresh.take((100 - remaining.size).coerceAtLeast(0))
+    }
+
+    private fun continueWithRecommendations(current: MusicItem?, automatic: Boolean) {
+        if (radio?.isActive == true) return
         radio = scope.launch {
+            refillJob?.join()
+            fun stillWaiting(): Boolean =
+                autoplay.value && !history.incognito.value &&
+                    activeOrRequestedTrack()?.id == current?.id &&
+                    (!automatic || engine.state.value.ended)
+
+            fun advanceIfReady(): Boolean {
+                val tracks = queue.value
+                val currentIndex = tracks.indexOfFirst { it.id == current?.id }
+                val hasNext = if (shuffle.value) tracks.any { it.id !in visited && it.id != current?.id }
+                else currentIndex < tracks.lastIndex
+                if (!hasNext) return false
+                autoQueueActive = true
+                if (autoQueueSeed == null) autoQueueSeed = current
+                next(automatic)
+                return true
+            }
+
+            if (!stillWaiting() || advanceIfReady()) return@launch
             val recommendationBatch = autoQueueBatch(
                 source = source,
                 seedTrack = current ?: autoQueueSeed,
@@ -409,25 +457,14 @@ class Playback(
                 favorites = history.observeFavorites().first(),
                 batchSize = RecommendationWeights.BATCH_DEFAULT_SIZE,
                 rules = taste.rules.value,
+                stationSeed = autoQueueSeed,
             )
             ensureActive()
-            if (!autoplay.value || history.incognito.value || !engine.state.value.ended || engine.state.value.track?.id != current?.id) return@launch
+            if (!stillWaiting()) return@launch
             when (recommendationBatch) {
                 is SourceResult.Success -> {
-                    val existing = queue.value
-                    val ids = existing.mapTo(mutableSetOf()) { it.id }
-                    val fresh = recommendationBatch.value.filter { cand ->
-                        cand.id !in ids && existing.none { isSameTrackVariant(it, cand) }
-                    }
-                    if (fresh.isNotEmpty()) {
-                        autoQueueActive = true
-                        autoQueueSeed = fresh.first()
-                        val available = (100 - existing.size).coerceAtLeast(0)
-                        queue.value = (existing + fresh.take(available)).distinctBy { it.id }
-                        visited.clear()
-                        previous.clear()
-                        select(fresh.first())
-                    }
+                    appendRecommendations(recommendationBatch.value)
+                    advanceIfReady()
                 }
                 is SourceResult.Failure -> failure.value = recommendationBatch.error.userMessage()
             }
@@ -546,9 +583,6 @@ class Playback(
         resolve?.cancel()
         lastAutoAdvanceFromId = null
         lastAutoAdvanceToId = null
-        if (autoQueueActive && track.id != autoQueueSeed?.id) {
-            autoQueueSeed = track
-        }
         enqueue(track)
         visited.add(track.id)
         if (track.id != restored.value?.track?.id) restored.value = null

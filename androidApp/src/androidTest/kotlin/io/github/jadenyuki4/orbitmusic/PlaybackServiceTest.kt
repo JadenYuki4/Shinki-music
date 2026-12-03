@@ -255,10 +255,13 @@ class PlaybackServiceTest {
     @Test fun audioContinuesWithMediaNotificationAfterActivityLeaves() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
+        val app = context.applicationContext as OrbitApplication
         val activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-        val engine = withContext(Dispatchers.Main) { AndroidEngine(context, scope) }
+        val playback = withContext(Dispatchers.Main) { app.playback }
+        val previousAutoplay = playback.autoplay.value
+        val previousRepeat = playback.repeat.value
+        val song = MusicItem("qa-background", "Orbit session test", "Test", MusicKind.Song, durationSeconds = 20)
         val clip = File(context.cacheDir, "orbit-service-smoke.wav")
         val bytes = 8000 * 2 * 20
         val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
@@ -266,15 +269,18 @@ class PlaybackServiceTest {
             .putShort(1).putShort(1).putInt(8000).putInt(16000).putShort(2).putShort(16)
             .put("data".toByteArray()).putInt(bytes)
         clip.outputStream().use { it.write(header.array()); it.write(ByteArray(bytes)) }
+        app.history.saveDownload(DownloadedTrack(song, clip.absolutePath, "audio/wav"))
         try {
             withTimeout(30000) {
                 withContext(Dispatchers.Main) {
-                    engine.load(MusicItem("test", "Orbit session test", "Test", MusicKind.Song),
-                        AudioStream(android.net.Uri.fromFile(clip).toString(), "audio/wav"))
+                    playback.autoplay.value = false
+                    playback.repeat.value = RepeatMode.Off
+                    playback.playFrom(song, listOf(song))
                 }
-                engine.state.first { it.position >= 1 }
+                val engine = playback.engine
+                engine.state.first { it.track?.id == song.id && it.position >= 1 }
                 withContext(Dispatchers.Main) { activity.moveTaskToBack(true) }
-                engine.state.first { it.position >= 3 }
+                engine.state.first { it.track?.id == song.id && it.position >= 3 }
                 val notifications = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 // Android posts the media notification asynchronously, particularly on a cold emulator.
                 withTimeout(12_000) {
@@ -296,8 +302,13 @@ class PlaybackServiceTest {
                 Unit
             }
         } finally {
-            withContext(Dispatchers.Main) { engine.close(); activity.finish() }
-            scope.cancel()
+            withContext(Dispatchers.Main) {
+                if (playback.engine.state.value.playing) playback.engine.toggle()
+                playback.autoplay.value = previousAutoplay
+                playback.repeat.value = previousRepeat
+                activity.finish()
+            }
+            app.history.removeDownload(song.id)
             clip.delete()
         }
     }

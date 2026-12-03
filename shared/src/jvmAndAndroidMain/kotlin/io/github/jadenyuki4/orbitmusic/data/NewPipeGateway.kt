@@ -118,12 +118,9 @@ internal class NewPipeGateway : ExtractorGateway {
         extractor: org.schabi.newpipe.extractor.stream.StreamExtractor,
     ): List<MusicItem> {
         val relatedTracks = runCatching {
-            val tags = runCatching { extractor.tags.orEmpty().take(6) }.getOrDefault(emptyList())
-            val genre = runCatching { extractor.category.takeIf { it.isNotBlank() } }.getOrNull()
-            val genres = listOfNotNull(genre)
             extractor.relatedItems?.items.orEmpty()
                 .filterIsInstance<StreamInfoItem>()
-                .mapNotNull { info -> mapItem(info, MusicKind.Song)?.copy(genres = genres, tags = tags) }
+                .mapNotNull { info -> mapItem(info, MusicKind.Song) }
                 .filter { it.kind == MusicKind.Song && it.id != songId }
                 .distinctBy { it.id }
                 .take(24)

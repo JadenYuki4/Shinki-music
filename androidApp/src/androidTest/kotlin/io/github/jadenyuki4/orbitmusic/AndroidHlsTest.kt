@@ -42,7 +42,11 @@ class AndroidHlsTest {
             assertNull(transport.error)
             assertTrue(transport.position >= 2)
         } finally {
-            withContext(Dispatchers.Main) { engine.close() }
+            withContext(Dispatchers.Main) {
+                // Closing a controller leaves foreground playback running for other clients.
+                if (engine.state.value.playing) engine.toggle()
+                engine.close()
+            }
             scope.cancel()
         }
     }

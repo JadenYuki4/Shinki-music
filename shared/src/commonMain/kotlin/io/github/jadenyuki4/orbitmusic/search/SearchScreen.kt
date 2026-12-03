@@ -52,6 +52,11 @@ private val searchQuickTags = listOf(
     "Bandas Sonoras",
 )
 
+private val musicGenres = listOf(
+    "Rock", "Pop", "Jazz", "Hip hop", "Electrónica", "Metal",
+    "Reguetón", "Cumbia", "Tango", "Clásica", "J-Pop", "Lo-fi",
+)
+
 @Composable
 fun SearchScreen(
     model: SearchViewModel,
@@ -82,6 +87,7 @@ fun SearchScreen(
 
     var selectedServiceTag by remember { mutableStateOf<String?>(null) }
     var sourcesMenuOpen by remember { mutableStateOf(false) }
+    var genresMenuOpen by remember { mutableStateOf(false) }
     var moreCategoriesOpen by remember { mutableStateOf(false) }
 
     fun dismissKeyboard() {
@@ -164,7 +170,7 @@ fun SearchScreen(
             shape = RoundedCornerShape(percent = 50),
             placeholder = {
                 Text(
-                    "Buscá canciones, artistas o pegá un enlace…",
+                    "Buscá canciones, artistas o géneros…",
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     color = p.muted,
@@ -320,6 +326,22 @@ fun SearchScreen(
                                     sourcesMenuOpen = false
                                     selectedServiceTag = svc.label
                                     controller.selectRepository(svc.linkedRepo)
+                                },
+                            )
+                        }
+                    }
+                }
+
+                Box {
+                    TextButton(onClick = { genresMenuOpen = true }) { Text("Géneros") }
+                    DropdownMenu(expanded = genresMenuOpen, onDismissRequest = { genresMenuOpen = false }) {
+                        musicGenres.forEach { genre ->
+                            DropdownMenuItem(
+                                text = { Text(genre) },
+                                onClick = {
+                                    genresMenuOpen = false
+                                    dismissKeyboard()
+                                    controller.searchGenre(genre)
                                 },
                             )
                         }

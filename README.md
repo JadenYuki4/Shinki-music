@@ -4,13 +4,13 @@
 
 **Un reproductor de música personal, de código abierto y sin anuncios, creado por JadenYuki4.** Buscá música en YouTube Music, YouTube, SoundCloud o Bandcamp, armá tu cola y retomá la escucha donde la dejaste. Shinki comparte la interfaz entre Android, Windows y Linux, y usa un motor de audio nativo en cada plataforma.
 
-**Aurora 5.3.8** · [Android (APK)](https://github.com/JadenYuki4/Shinki-music/releases/download/v5.3.8/Shinki-music-5.3.8.apk) · [Windows x64 (MSI)](https://github.com/JadenYuki4/Shinki-music/releases/download/v5.3.8/Shinki-music-5.3.8.msi) · [Debian x86-64 (DEB)](https://github.com/JadenYuki4/Shinki-music/releases/download/v5.3.8/shinki-music_5.3.8_amd64.deb) · [Fedora x86-64 (RPM)](https://github.com/JadenYuki4/Shinki-music/releases/download/v5.3.8/shinki-music-5.3.8.x86_64.rpm) · [Ver todas las versiones](https://github.com/JadenYuki4/Shinki-music/releases)
+**Aurora 5.3.9** · [Android (APK)](https://github.com/JadenYuki4/Shinki-music/releases/download/v5.3.9/Shinki-music-5.3.9.apk) · [Windows x64 (MSI)](https://github.com/JadenYuki4/Shinki-music/releases/download/v5.3.9/Shinki-music-5.3.9.msi) · [Windows x64 portable (ZIP)](https://github.com/JadenYuki4/Shinki-music/releases/download/v5.3.9/Shinki-music-5.3.9-portable.zip) · [Linux (5.3.8)](https://github.com/JadenYuki4/Shinki-music/releases/tag/v5.3.8)
 
-## Cambios de Aurora 5.3.8
+## Cambios de Aurora 5.3.9
 
-En Android, la canción sigue avanzando cuando una app pide foco de audio temporal para grabar una nota de voz. Si otra app toma el foco de forma permanente, Shinki pausa la música. Debian y Fedora ya tienen instaladores para equipos x86-64.
+Buscá por género y empezá una radio desde la canción que elijas. La cola se renueva mientras haya recomendaciones y da prioridad a las canciones que agregás. Shinki avisa si hay una actualización y muestra sus notas y la descarga para tu plataforma.
 
-Consultá las [pruebas y notas de la versión 5.3.8](https://github.com/JadenYuki4/Shinki-music/releases/tag/v5.3.8).
+Consultá las [notas de la versión 5.3.9](https://github.com/JadenYuki4/Shinki-music/releases/tag/v5.3.9).
 
 ## Escuchar a tu manera
 

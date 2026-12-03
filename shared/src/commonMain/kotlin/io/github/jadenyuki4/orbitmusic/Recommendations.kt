@@ -402,6 +402,7 @@ internal suspend fun autoQueueBatch(
     favorites: List<MusicItem>,
     batchSize: Int = RecommendationWeights.BATCH_DEFAULT_SIZE,
     rules: List<TasteRule> = emptyList(),
+    stationSeed: MusicItem? = seedTrack,
 ): SourceResult<List<MusicItem>> {
     val pool = mutableListOf<MusicItem>()
     val relatedIds = mutableSetOf<String>()
@@ -420,6 +421,11 @@ internal suspend fun autoQueueBatch(
     }
 
     val searchQueries = linkedSetOf<String>()
+    if (stationSeed != null && stationSeed.id != seedTrack?.id) {
+        stationSeed.genres.firstOrNull { it.isNotBlank() }?.let { searchQueries += it.lowercase() }
+        val stationArtist = stationSeed.subtitle.removeSuffix(" - Topic").trim()
+        if (stationArtist.isNotBlank()) searchQueries += stationArtist.lowercase()
+    }
     if (seedTrack != null) {
         val cleanArtist = seedTrack.subtitle.removeSuffix(" - Topic").trim()
         if (cleanArtist.isNotBlank()) searchQueries += cleanArtist.lowercase()
@@ -445,31 +451,50 @@ internal suspend fun autoQueueBatch(
         }
     }
 
+    val nextPages = mutableListOf<Pair<String, String>>()
     for (query in searchQueries.take(4)) {
         when (val res = source.search(query, MusicKind.Song, pageSize = 15)) {
-            is SourceResult.Success -> pool += res.value.items
+            is SourceResult.Success -> {
+                pool += res.value.items
+                res.value.nextPage?.let { nextPages += query to it }
+            }
             is SourceResult.Failure -> if (lastError == null) lastError = res.error
         }
     }
 
-    // Siempre sumar lote de descubrimiento para sostener la mezcla 80/20 o fallback en frio.
-    when (val disc = source.discover(null, 15)) {
-        is SourceResult.Success -> pool += disc.value.items
-        is SourceResult.Failure -> if (lastError == null) lastError = disc.error
+    val discovery = source.discover(null, 15)
+    when (discovery) {
+        is SourceResult.Success -> pool += discovery.value.items
+        is SourceResult.Failure -> if (lastError == null) lastError = discovery.error
     }
 
-    if (pool.isEmpty() && lastError != null) return SourceResult.Failure(lastError)
-
-    val selected = rankAndSelectAutoQueueBatch(
+    fun ranked() = rankAndSelectAutoQueueBatch(
         candidates = pool,
-        seedTrack = seedTrack,
-        queueItems = queueItems,
+        seedTrack = stationSeed ?: seedTrack,
+        queueItems = queueItems + listOfNotNull(seedTrack),
         plays = plays,
         favorites = favorites,
         relatedIds = relatedIds,
         batchSize = batchSize,
         rules = rules,
     )
+    var selected = ranked()
+    if (selected.size < batchSize) {
+        for ((query, page) in nextPages.take(2)) {
+            val response = source.search(query, MusicKind.Song, page, 15)
+            if (response is SourceResult.Success) pool += response.value.items
+            selected = ranked()
+            if (selected.size >= batchSize) break
+        }
+    }
+    if (selected.size < batchSize && discovery is SourceResult.Success) {
+        discovery.value.nextPage?.let { page ->
+            val response = source.discover(page, 15)
+            if (response is SourceResult.Success) pool += response.value.items
+            selected = ranked()
+        }
+    }
+    if (pool.isEmpty() && lastError != null) return SourceResult.Failure(lastError)
     return SourceResult.Success(selected)
 }
 

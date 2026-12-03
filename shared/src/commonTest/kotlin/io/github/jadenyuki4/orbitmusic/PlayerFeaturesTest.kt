@@ -424,6 +424,43 @@ class PlayerFeaturesTest {
         assertEquals(manual.id, engine.state.value.track?.id)
     }
 
+    @Test fun searchRadioKeepsPlayingPastOneHundredTracks() = runTest {
+        fun track(number: Int) = MusicItem(
+            "radio-$number", "Radio track $number", "Artist $number", MusicKind.Song,
+        )
+        val stationSource = object : MusicSource {
+            override suspend fun stream(songId: String) =
+                SourceResult.Success(AudioStream("https://cdn/$songId.m4a", "audio/mp4"))
+            override suspend fun suggestions(query: String) = SourceResult.Success(emptyList<String>())
+            override suspend fun search(query: String, kind: MusicKind?, page: String?, pageSize: Int) =
+                SourceResult.Success(MusicPage(emptyList()))
+            override suspend fun discover(page: String?, pageSize: Int) = SourceResult.Success(MusicPage(emptyList()))
+            override suspend fun related(songId: String): SourceResult<List<MusicItem>> {
+                val number = songId.substringAfter("radio-").toIntOrNull() ?: return SourceResult.Success(emptyList())
+                return SourceResult.Success((number + 1..number + 8).map(::track))
+            }
+        }
+        val engine = Engine()
+        val player = Playback(stationSource, engine, backgroundScope)
+        player.playFromSearch(track(0))
+        runCurrent()
+        val played = mutableSetOf(track(0).id)
+        repeat(110) {
+            engine.state.value = engine.state.value.copy(playing = false, ended = true)
+            runCurrent()
+            val current = requireNotNull(engine.state.value.track)
+            assertTrue(played.add(current.id), "Song repeated before fresh candidates were exhausted")
+            assertTrue(player.queue.value.size <= 100)
+        }
+        assertEquals(111, played.size)
+        assertEquals(100, player.queue.value.size)
+        val manualPick = MusicItem("manual", "Manual pick", "Another artist", MusicKind.Song)
+        player.enqueue(manualPick)
+        val currentIndex = player.queue.value.indexOfFirst { it.id == engine.state.value.track?.id }
+        assertEquals(manualPick, player.queue.value[currentIndex + 1])
+        assertEquals(100, player.queue.value.size)
+    }
+
     @Test fun volumeAndMutePersistWithDebounceAndRestoreBeforeFirstLoad() = runTest {
         val settings = com.russhwolf.settings.MapSettings()
         val store = SessionStore(settings)
